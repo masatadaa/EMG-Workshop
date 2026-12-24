@@ -1,0 +1,425 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>筋電ビューア</title>
+<style>
+*{box-sizing:border-box}
+html,body{margin:0;height:100%}
+body{background:#eef0f2;color:#333;font:14px/1.45 "Helvetica Neue",Arial,"Hiragino Kaku Gothic ProN",Meiryo,sans-serif;display:flex;flex-direction:column;min-width:960px;min-height:560px}
+.navbar{display:flex;align-items:center;gap:8px;height:54px;flex:none;padding:0 16px;background:#2c3e50;color:#fff}
+.navbar h1{font-size:18px;font-weight:700;margin:0 20px 0 0;white-space:nowrap}
+.navbar label{display:flex;align-items:center;gap:6px;white-space:nowrap;font-size:13px}
+.navbar input{width:16px;height:16px;margin:0}
+.gap{flex:1}
+button,select{font:inherit;height:34px;border-radius:4px;border:1px solid #ccc;background:#fff;color:#333;padding:0 14px;cursor:pointer;white-space:nowrap}
+select{padding:0 6px}
+button:hover:enabled{background:#e6e6e6}
+#btnConnect{background:#337ab7;border-color:#2e6da4;color:#fff}
+#btnConnect:hover:enabled{background:#286090}
+#btnConnect.on{background:#fff;border-color:#ccc;color:#333}
+#btnConnect.on:hover{background:#e6e6e6}
+#btnRec.rec-on{background:#d9534f;border-color:#d43f3a;color:#fff}
+button:disabled,select:disabled{opacity:.6;cursor:not-allowed}
+button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid #66afe9;outline-offset:2px}
+.msg{padding:9px 16px;background:#fcf8e3;border-bottom:1px solid #faebcc;color:#7a5c2e}
+#errMsg{background:#f2dede;border-color:#ebccd1;color:#a94442}
+[hidden]{display:none!important}
+.main{flex:1;min-height:0;display:flex;gap:12px;padding:12px}
+.plots{flex:1;min-width:0;display:grid;grid-template:minmax(0,1.15fr) minmax(0,1fr)/minmax(0,1fr) minmax(0,1fr);gap:12px}
+.panel{display:flex;flex-direction:column;min-width:0;min-height:0;background:#fff;border:1px solid #ddd;border-radius:4px}
+.panel.wide{grid-column:1/3}
+.panel h2{display:flex;justify-content:space-between;align-items:center;height:38px;flex:none;font-size:14px;font-weight:700;margin:0;padding:0 12px;background:#f5f5f5;border-bottom:1px solid #ddd;border-radius:3px 3px 0 0}
+.panel h2 label{font-weight:400;font-size:13px;display:flex;align-items:center;gap:6px}
+.panel h2 select{height:26px}
+.plot{flex:1;min-height:0;position:relative}
+canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
+.side{width:216px;flex:none}
+.side dl{margin:0}
+.side dl div{padding:9px 14px;border-bottom:1px solid #ddd}
+.side dl div:last-child{border:0}
+.side dt{font-size:13px;color:#666}
+.side dd{margin:0;font-size:26px;line-height:1.3;font-variant-numeric:tabular-nums;white-space:nowrap}
+.side dd small{font-size:15px;color:#666}
+.ng{color:#c9302c;font-size:13px;font-weight:700}
+.status{display:flex;gap:24px;flex:none;padding:5px 16px;background:#fff;border-top:1px solid #ddd;font-size:13px;color:#555}
+#status::before{content:"";display:inline-block;width:9px;height:9px;border-radius:50%;background:#aaa;margin-right:6px}
+#status.on::before{background:#5cb85c}
+</style>
+</head>
+<body>
+<div class="navbar">
+  <h1>筋電ビューア</h1>
+  <button id="btnConnect" type="button">接続</button>
+  <button id="btnPause" type="button">一時停止</button>
+  <button id="btnRec" type="button">記録開始</button>
+  <span class="gap"></span>
+  <label title="電源の周波数と、その2倍・3倍を取りのぞきます。記録するCSVには影響しません"><input type="checkbox" id="notch">ハム除去</label>
+  <select id="mains" aria-label="電源の周波数"><option value="50">50 Hz(東日本)</option><option value="60">60 Hz(西日本)</option></select>
+  <label style="margin-left:14px">通信速度
+    <select id="baud"><option>115200</option><option>230400</option><option>460800</option><option>921600</option></select>
+  </label>
+</div>
+<div class="msg" id="noSerial" hidden>このブラウザでは接続できません。パソコンのChromeかEdgeで開いてください。</div>
+<div class="msg" id="errMsg" role="alert" hidden></div>
+
+<div class="main">
+  <div class="plots">
+    <div class="panel wide"><h2>生の波形
+      <label>縦軸
+        <select id="scale"><option value="20">±20 mV</option><option value="50">±50 mV</option><option value="100" selected>±100 mV</option><option value="200">±200 mV</option><option value="500">±500 mV</option><option value="1000">±1000 mV</option></select>
+      </label></h2><div class="plot"><canvas id="cRaw"></canvas></div></div>
+    <div class="panel"><h2>力の強さ</h2><div class="plot"><canvas id="cEnv"></canvas></div></div>
+    <div class="panel"><h2>周波数スペクトル</h2><div class="plot"><canvas id="cSpec"></canvas></div></div>
+  </div>
+  <div class="panel side"><h2>測定値</h2>
+    <dl>
+      <div><dt>力の強さ</dt><dd><span id="sEnv">—</span> <small>mV</small></dd></div>
+      <div><dt>電極での大きさ</dt><dd><span id="sEnvUv">—</span> <small>µV</small></dd></div>
+      <div><dt>中央周波数</dt><dd><span id="sMed">—</span> <small>Hz</small></dd></div>
+      <div><dt>入力電圧</dt><dd><span id="sMv">—</span> <small>mV</small></dd><div class="ng" id="sClip" style="padding:0" hidden>範囲外です</div></div>
+    </dl>
+  </div>
+</div>
+<div class="status"><span id="status">未接続</span><span id="sRate">受信 —</span><span id="filtNote"></span><span id="sRec">記録していません</span></div>
+
+<script>
+'use strict';
+const FS = 1000, GAIN = 485;
+const RAW_N = FS * 2, ENV_RATE = 100, ENV_N = ENV_RATE * 10, FFT_N = 1024;
+const ADC_LO = 30, ADC_HI = 3070;
+
+const raw = new Float32Array(RAW_N); let rawI = 0;
+const env = new Float32Array(ENV_N); let envI = 0;
+const fbuf = new Float32Array(FFT_N); let fI = 0;
+const spec = new Float32Array(FFT_N / 2);
+let center = null, envVal = 0, dec = 0, lastMv = null, clipUntil = 0;
+let paused = false, rec = null, rateCount = 0, rate = 0, medianF = 0, specMax = 1e-6;
+let mode = 'idle';
+
+// ---------- notch filter ----------
+// 電源のハム(基本波・2倍・3倍)を細く削る2次IIRノッチ(RBJの式)。Qが大きいほど細い
+const NOTCH_Q = 30, NOTCH_HARM = 3;
+let notchOn = true, mains = 50, notches = [];
+function makeNotch(f0, q, fs) {
+  const w = 2 * Math.PI * f0 / fs, cw = Math.cos(w), al = Math.sin(w) / (2 * q), a0 = 1 + al;
+  return { f0, b0: 1 / a0, b1: -2 * cw / a0, b2: 1 / a0, a1: -2 * cw / a0, a2: (1 - al) / a0, z1: 0, z2: 0 };
+}
+function buildNotches() {
+  notches = [];
+  for (let k = 1; k <= NOTCH_HARM; k++) if (mains * k < FS / 2) notches.push(makeNotch(mains * k, NOTCH_Q, FS));
+}
+function notch(x) {
+  for (const f of notches) {
+    const y = f.b0 * x + f.z1;
+    f.z1 = f.b1 * x - f.a1 * y + f.z2;
+    f.z2 = f.b2 * x - f.a2 * y;
+    x = y;
+  }
+  return x;
+}
+// ---------- end notch filter ----------
+
+function push(mv) {
+  rateCount++;
+  lastMv = mv;
+  if (rec) rec.push(mv);
+  if (center === null) center = mv;
+  center += (mv - center) * 0.001;
+  let x = mv - center;
+  if (notchOn) x = notch(x);
+  if (mv < ADC_LO || mv > ADC_HI) clipUntil = performance.now() + 1000;
+  envVal += (Math.abs(x) - envVal) * 0.02;
+  if (paused) return;
+  raw[rawI] = x; rawI = (rawI + 1) % RAW_N;
+  fbuf[fI] = x; fI = (fI + 1) % FFT_N;
+  if (++dec >= FS / ENV_RATE) { dec = 0; env[envI] = envVal; envI = (envI + 1) % ENV_N; }
+}
+
+function resetBuffers() {
+  raw.fill(0); env.fill(0); fbuf.fill(0); spec.fill(0);
+  rawI = envI = fI = 0; center = null; envVal = 0; lastMv = null; medianF = 0; specMax = 1e-6;
+  buildNotches();
+}
+
+// ---------- FFT ----------
+function fft(re, im) {
+  const n = re.length;
+  for (let i = 1, j = 0; i < n; i++) {
+    let bit = n >> 1;
+    for (; j & bit; bit >>= 1) j ^= bit;
+    j ^= bit;
+    if (i < j) { let t = re[i]; re[i] = re[j]; re[j] = t; t = im[i]; im[i] = im[j]; im[j] = t; }
+  }
+  for (let len = 2; len <= n; len <<= 1) {
+    const ang = -2 * Math.PI / len, wr = Math.cos(ang), wi = Math.sin(ang), h = len >> 1;
+    for (let i = 0; i < n; i += len) {
+      let cr = 1, ci = 0;
+      for (let k = 0; k < h; k++) {
+        const a = i + k, b = a + h;
+        const xr = re[b] * cr - im[b] * ci, xi = re[b] * ci + im[b] * cr;
+        re[b] = re[a] - xr; im[b] = im[a] - xi; re[a] += xr; im[a] += xi;
+        const t = cr * wr - ci * wi; ci = cr * wi + ci * wr; cr = t;
+      }
+    }
+  }
+}
+const hann = Float32Array.from({ length: FFT_N }, (_, i) => 0.5 - 0.5 * Math.cos(2 * Math.PI * i / (FFT_N - 1)));
+const re = new Float32Array(FFT_N), im = new Float32Array(FFT_N);
+function updateSpectrum() {
+  let mean = 0;
+  for (let i = 0; i < FFT_N; i++) mean += fbuf[i];
+  mean /= FFT_N;
+  for (let i = 0; i < FFT_N; i++) { re[i] = (fbuf[(fI + i) % FFT_N] - mean) * hann[i]; im[i] = 0; }
+  fft(re, im);
+  const half = FFT_N / 2;
+  for (let k = 0; k < half; k++) {
+    const p = (re[k] * re[k] + im[k] * im[k]) / FFT_N;
+    spec[k] = spec[k] * 0.6 + p * 0.4;
+  }
+  const df = FS / FFT_N, k0 = Math.ceil(20 / df), k1 = Math.floor(480 / df);
+  let tot = 0;
+  for (let k = k0; k <= k1; k++) tot += spec[k];
+  medianF = 0;
+  if (tot > 0) {
+    let acc = 0;
+    for (let k = k0; k <= k1; k++) { acc += spec[k]; if (acc >= tot / 2) { medianF = k * df; break; } }
+  }
+}
+
+// ---------- drawing ----------
+const C = { fg:'#666', grid:'#e6e6e6', zero:'#b3b3b3', line:'#337ab7', med:'#d9534f' };
+
+function prep(c) {
+  const dpr = window.devicePixelRatio || 1, r = c.getBoundingClientRect();
+  const w = Math.max(1, Math.round(r.width * dpr)), h = Math.max(1, Math.round(r.height * dpr));
+  if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
+  const ctx = c.getContext('2d');
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, r.width, r.height);
+  ctx.font = '12px ' + getComputedStyle(document.body).fontFamily;
+  return { ctx, W: r.width, H: r.height };
+}
+const M = { l: 62, r: 20, t: 14, b: 42 };
+
+function axes(ctx, W, H, yTicks, yFmt, yMin, yMax, xTicks, xFmt, xMin, xMax, xName) {
+  const pw = W - M.l - M.r, ph = H - M.t - M.b;
+  const X = v => M.l + (v - xMin) / (xMax - xMin) * pw;
+  const Y = v => M.t + (1 - (v - yMin) / (yMax - yMin)) * ph;
+  ctx.lineWidth = 1;
+  ctx.fillStyle = C.fg;
+  ctx.textAlign = 'right'; ctx.textBaseline = 'middle';
+  yTicks.forEach(v => {
+    ctx.strokeStyle = v === 0 ? C.zero : C.grid;
+    ctx.beginPath(); ctx.moveTo(M.l, Math.round(Y(v)) + .5); ctx.lineTo(W - M.r, Math.round(Y(v)) + .5); ctx.stroke();
+    ctx.fillText(yFmt(v), M.l - 6, Y(v));
+  });
+  ctx.textAlign = 'center'; ctx.textBaseline = 'top';
+  xTicks.forEach(v => {
+    ctx.strokeStyle = C.grid;
+    ctx.beginPath(); ctx.moveTo(Math.round(X(v)) + .5, M.t); ctx.lineTo(Math.round(X(v)) + .5, H - M.b); ctx.stroke();
+    ctx.fillText(xFmt(v), X(v), H - M.b + 6);
+  });
+  ctx.fillText(xName, M.l + pw / 2, H - M.b + 21);
+  return { X, Y, pw, ph };
+}
+
+function drawRaw() {
+  const { ctx, W, H } = prep(document.getElementById('cRaw'));
+  const S = +document.getElementById('scale').value;
+  const { Y, pw } = axes(ctx, W, H, [-S, -S / 2, 0, S / 2, S], v => (v > 0 ? '+' : '') + v + ' mV', -S, S,
+    [-2, -1.5, -1, -0.5, 0], v => String(v), -2, 0, '時間 [秒](0 = 今)');
+  ctx.save();
+  ctx.beginPath(); ctx.rect(M.l, M.t, pw, H - M.t - M.b); ctx.clip();
+  ctx.strokeStyle = C.line; ctx.lineWidth = 1.2;
+  const cols = Math.max(1, Math.floor(pw));
+  ctx.beginPath();
+  for (let px = 0; px < cols; px++) {
+    const s0 = Math.floor(px * RAW_N / cols), s1 = Math.max(s0 + 1, Math.floor((px + 1) * RAW_N / cols));
+    let mn = Infinity, mx = -Infinity;
+    for (let s = s0; s < s1; s++) { const v = raw[(rawI + s) % RAW_N]; if (v < mn) mn = v; if (v > mx) mx = v; }
+    const x = M.l + px + .5;
+    if (px === 0) ctx.moveTo(x, Y(mx)); else ctx.lineTo(x, Y(mx));
+    ctx.lineTo(x, Y(mn) + 0.6);
+  }
+  ctx.stroke();
+  ctx.restore();
+}
+
+function niceMax(v) {
+  const p = Math.pow(10, Math.floor(Math.log10(v)));
+  for (const m of [1, 2, 2.5, 5, 10]) if (m * p >= v) return m * p;
+  return 10 * p;
+}
+let envScale = 50;
+function drawEnv() {
+  const { ctx, W, H } = prep(document.getElementById('cEnv'));
+  let mx = 0;
+  for (let i = 0; i < ENV_N; i++) if (env[i] > mx) mx = env[i];
+  const target = niceMax(Math.max(20, mx * 1.15));
+  envScale = target > envScale ? target : envScale * 0.98 + target * 0.02;
+  const top = niceMax(envScale);
+  const { X, Y } = axes(ctx, W, H, [0, top / 2, top], v => +v.toFixed(1) + ' mV', 0, top,
+    [-10, -8, -6, -4, -2, 0], v => String(v), -10, 0, '時間 [秒](0 = 今)');
+  ctx.beginPath();
+  for (let i = 0; i < ENV_N; i++) {
+    const x = X(-10 + i * 10 / (ENV_N - 1)), y = Y(Math.min(top, env[(envI + i) % ENV_N]));
+    i ? ctx.lineTo(x, y) : ctx.moveTo(x, y);
+  }
+  ctx.strokeStyle = C.line; ctx.lineWidth = 1.5; ctx.stroke();
+}
+
+function drawSpec() {
+  const { ctx, W, H } = prep(document.getElementById('cSpec'));
+  const half = FFT_N / 2, df = FS / FFT_N;
+  let mx = 0;
+  for (let k = 1; k < half; k++) { const a = Math.sqrt(spec[k]); if (a > mx) mx = a; }
+  specMax = Math.max(mx, specMax * 0.97, 1e-6);
+  const { X, Y } = axes(ctx, W, H, [0, 0.5, 1], v => (v === 0 ? '0' : v === 1 ? '最大' : ''), 0, 1,
+    [0, 100, 200, 300, 400, 500], v => String(v), 0, 500, '周波数 [Hz]');
+  ctx.beginPath();
+  for (let k = 0; k < half; k++) {
+    const x = X(k * df), y = Y(Math.sqrt(spec[k]) / specMax);
+    k ? ctx.lineTo(x, y) : ctx.moveTo(x, y);
+  }
+  ctx.strokeStyle = C.line; ctx.lineWidth = 1.5; ctx.stroke();
+  if (medianF > 0) {
+    ctx.strokeStyle = C.med; ctx.setLineDash([4, 4]); ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(X(medianF), M.t); ctx.lineTo(X(medianF), H - M.b); ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.fillStyle = C.med; ctx.textAlign = 'left'; ctx.textBaseline = 'top';
+    ctx.fillText('中央周波数 ' + Math.round(medianF) + ' Hz', X(medianF) + 5, M.t + 2);
+  }
+}
+
+const $ = id => document.getElementById(id);
+function updateStats() {
+  const active = lastMv !== null;
+  $('sEnv').textContent = active ? envVal.toFixed(1) : '—';
+  $('sEnvUv').textContent = active ? (envVal / GAIN * 1000).toFixed(0) : '—';
+  $('sMed').textContent = active && medianF > 0 ? Math.round(medianF) : '—';
+  $('sMv').textContent = active ? Math.round(lastMv) : '—';
+  $('sClip').hidden = performance.now() >= clipUntil;
+  $('sRate').textContent = '受信 ' + (mode === 'idle' ? '—' : rate + ' 回/秒');
+  $('sRec').textContent = rec ? '記録中 ' + (rec.length / FS).toFixed(1) + ' 秒' : '記録していません';
+}
+
+let lastSpec = 0, lastStat = -1000;
+function frame(t) {
+  if (!paused && t - lastSpec > 250) { updateSpectrum(); lastSpec = t; }
+  drawRaw(); drawEnv(); drawSpec();
+  if (t - lastStat > 200) { updateStats(); lastStat = t; }   // 数字は1秒に5回だけ書きかえる(読めるように)
+  requestAnimationFrame(frame);
+}
+setInterval(() => { rate = rateCount; rateCount = 0; }, 1000);
+requestAnimationFrame(frame);
+
+// ---------- status ----------
+function setMode(m) {
+  mode = m;
+  const on = m === 'serial';
+  $('status').textContent = on ? '接続中' : '未接続';
+  $('status').className = on ? 'on' : '';
+  $('btnConnect').textContent = on ? '切断' : '接続';
+  $('btnConnect').className = on ? 'on' : '';
+  $('btnConnect').disabled = !('serial' in navigator);
+  $('baud').disabled = on;
+}
+function showErr(text) { const e = $('errMsg'); e.textContent = text; e.hidden = !text; }
+
+// ---------- Web Serial ----------
+let port = null, reader = null, pipeDone = null;
+async function connect() {
+  showErr('');
+  try {
+    port = await navigator.serial.requestPort();
+    await port.open({ baudRate: +$('baud').value });
+  } catch (e) {
+    if (e && e.name !== 'NotFoundError') showErr('接続できませんでした:' + e.message + '(Arduino IDEのシリアルモニタやプロッタを閉じてから、もう一度試してください)');
+    port = null; return;
+  }
+  resetBuffers();
+  setMode('serial');
+  const decoder = new TextDecoderStream();
+  pipeDone = port.readable.pipeTo(decoder.writable).catch(() => {});
+  reader = decoder.readable.getReader();
+  let buf = '';
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buf += value;
+      let nl;
+      while ((nl = buf.indexOf('\n')) >= 0) {
+        const line = buf.slice(0, nl).trim();
+        buf = buf.slice(nl + 1);
+        if (!line) continue;
+        const v = Number(line);
+        if (Number.isFinite(v)) push(v);
+      }
+      if (buf.length > 1000) buf = '';
+    }
+  } catch (e) {
+    showErr('受信が止まりました。USBケーブルが抜けていないか確かめてください。');
+  }
+  await cleanup();
+}
+async function disconnect() {
+  try { if (reader) await reader.cancel(); } catch (e) {}
+}
+async function cleanup() {
+  try { if (reader) reader.releaseLock(); } catch (e) {}
+  try { if (pipeDone) await pipeDone; } catch (e) {}
+  try { if (port) await port.close(); } catch (e) {}
+  reader = null; port = null; pipeDone = null;
+  if (mode === 'serial') setMode('idle');
+}
+if ('serial' in navigator) {
+  navigator.serial.addEventListener('disconnect', () => { if (mode === 'serial') { showErr('ESP32-S3が切断されました。'); disconnect(); } });
+} else {
+  $('noSerial').hidden = false;
+}
+
+// ---------- recording ----------
+function toggleRec() {
+  if (!rec) { rec = []; $('btnRec').textContent = '記録停止・保存'; $('btnRec').classList.add('rec-on'); return; }
+  const data = rec; rec = null;
+  $('btnRec').textContent = '記録開始'; $('btnRec').classList.remove('rec-on');
+  if (!data.length) return;
+  const lines = ['ms,mv'];
+  for (let i = 0; i < data.length; i++) lines.push(i + ',' + Math.round(data[i]));
+  const blob = new Blob([lines.join('\n')], { type: 'text/csv' });
+  const d = new Date(), p = n => String(n).padStart(2, '0');
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = 'emg_' + d.getFullYear() + p(d.getMonth() + 1) + p(d.getDate()) + '_' + p(d.getHours()) + p(d.getMinutes()) + p(d.getSeconds()) + '.csv';
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+}
+
+// ---------- buttons ----------
+$('btnConnect').addEventListener('click', () => mode === 'serial' ? disconnect() : connect());
+$('btnPause').addEventListener('click', () => { paused = !paused; $('btnPause').textContent = paused ? '再開' : '一時停止'; });
+$('btnRec').addEventListener('click', toggleRec);
+
+function showFilter() {
+  $('notch').checked = notchOn; $('mains').disabled = !notchOn;
+  $('filtNote').textContent = 'ハム除去 ' + (notchOn ? notches.map(f => f.f0).join('・') + ' Hz' : 'なし');
+}
+function setFilter(on, hz) {
+  notchOn = on; mains = hz; buildNotches(); showFilter();
+  try { localStorage.setItem('emgFilter', JSON.stringify({ on, hz })); } catch (e) {}
+}
+try {
+  const saved = JSON.parse(localStorage.getItem('emgFilter') || 'null');
+  if (saved) { notchOn = !!saved.on; mains = saved.hz === 60 ? 60 : 50; }
+} catch (e) {}
+$('mains').value = String(mains);
+buildNotches(); showFilter();
+$('notch').addEventListener('change', e => setFilter(e.target.checked, mains));
+$('mains').addEventListener('change', e => setFilter(notchOn, +e.target.value));
+setMode('idle');
+</script>
+</body>
+</html>
